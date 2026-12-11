@@ -7,7 +7,7 @@ import random
 import shutil
 from typing import Any
 
-from ..adapter import GameAdapter, GameError, Observation
+from ..adapter import ErrorCode, GameAdapter, GameError, Observation
 
 try:
     import chess
@@ -103,15 +103,15 @@ class Chess(GameAdapter):
         **_: Any,
     ) -> None:
         if color not in ("white", "black"):
-            raise GameError("color must be 'white' or 'black'.")
+            raise GameError("color must be 'white' or 'black'.", ErrorCode.BAD_OPTION)
         if opponent not in ("easy", "medium", "random", "stockfish", "none"):
-            raise GameError("opponent must be one of: easy, medium, random, stockfish, none.")
+            raise GameError("opponent must be one of: easy, medium, random, stockfish, none.", ErrorCode.BAD_OPTION)
         try:
             self.board = chess.Board(fen) if fen else chess.Board()
         except ValueError as exc:
-            raise GameError(f"Invalid FEN: {exc}") from None
+            raise GameError(f"Invalid FEN: {exc}", ErrorCode.BAD_OPTION) from None
         if not self.board.is_valid():
-            raise GameError("That FEN describes an illegal position.")
+            raise GameError("That FEN describes an illegal position.", ErrorCode.BAD_OPTION)
         self.player = chess.WHITE if color == "white" else chess.BLACK
         self.opponent = opponent
         self.think_time = float(think_time)
@@ -123,7 +123,10 @@ class Chess(GameAdapter):
         if opponent == "stockfish":
             path = find_stockfish()
             if not path:
-                raise GameError("Stockfish was not found. Install it or set STOCKFISH_PATH, or pick another opponent.")
+                raise GameError(
+                    "Stockfish was not found. Install it or set STOCKFISH_PATH, or pick another opponent.",
+                    ErrorCode.GAME_UNAVAILABLE,
+                )
             self.engine = chess.engine.SimpleEngine.popen_uci(path)
         self._opponent_turn()
 
@@ -207,7 +210,7 @@ class Chess(GameAdapter):
 
     def act(self, action: str) -> str:
         if self._over():
-            raise GameError("The game is over. Start a new one with start_game.")
+            raise GameError("The game is over. Start a new one with start_game.", ErrorCode.GAME_OVER)
         action = action.strip()
         if action.lower() == "resign":
             self.resigned = True
@@ -219,7 +222,8 @@ class Chess(GameAdapter):
                 move = self.board.parse_uci(action.lower())
             except ValueError:
                 raise GameError(
-                    f"{action!r} is not a legal move here. Use list_actions to see the legal moves."
+                    f"{action!r} is not a legal move here. Use list_actions to see the legal moves.",
+                    ErrorCode.ILLEGAL_ACTION,
                 ) from None
         played = self._push(move)
         reply = self._opponent_turn()

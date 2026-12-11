@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from game_bridge import GameAdapter, GameError, Observation
+from game_bridge import ErrorCode, GameAdapter, GameError, Observation
 from game_bridge.registry import discover
 from game_bridge.sessions import SessionManager
 
@@ -46,7 +46,16 @@ class Client:
     def call(self, tool, **arguments):
         result = self.request("tools/call", {"name": tool, "arguments": arguments})["result"]
         text = "\n".join(c["text"] for c in result["content"] if c["type"] == "text")
+        self.last_result = result
         return text, result.get("isError", False)
+
+    def call_error(self, tool, **arguments):
+        """Call a tool that is expected to fail and return its structured error."""
+        text, is_error = self.call(tool, **arguments)
+        assert is_error, text
+        error = self.last_result["structuredContent"]["error"]
+        assert text == f"Error [{error['code']}]: {error['message']}"
+        return error
 
     def close(self):
         self.proc.stdin.close()
@@ -100,6 +109,39 @@ def test_errors_are_tool_errors_with_advice(client):
     assert error and "Unknown option" in text
 
 
+def test_errors_carry_machine_readable_codes(client):
+    error = client.call_error("start_game", game="pong")
+    assert error["code"] == "unknown_game" and "tictactoe" in error["details"]["available_games"]
+
+    error = client.call_error("start_game", game="tictactoe", options={"oponent": "random"})
+    assert error["code"] == "bad_option"
+    assert error["details"] == {"unknown_options": ["oponent"], "accepted_options": ["opponent", "seed"]}
+
+    assert client.call_error("start_game", game="minecraft")["code"] == "game_unavailable"
+    for tool in ("get_state", "list_actions", "end_game"):
+        assert client.call_error(tool, session_id="nope")["code"] == "session_not_found"
+    assert client.call_error("send_action", session_id="nope", action="1")["code"] == "session_not_found"
+
+
+def test_illegal_action_comes_with_the_legal_ones(client):
+    text, _ = client.call("start_game", game="tictactoe", options={"opponent": "random", "seed": 1})
+    session = text.splitlines()[0].removeprefix("session: ")
+    error = client.call_error("send_action", session_id=session, action="banana")
+    assert error["code"] == "illegal_action"
+    assert error["details"]["legal_actions"] == [str(i) for i in range(1, 10)]
+
+    while "status: game over" not in text:
+        move = client.call("list_actions", session_id=session)[0].split(": ")[1].split(", ")[0]
+        text, _ = client.call("send_action", session_id=session, action=move)
+    error = client.call_error("send_action", session_id=session, action="1")
+    assert error["code"] == "game_over" and "details" not in error
+
+
+def test_successful_calls_are_plain_text(client):
+    text, error = client.call("list_games")
+    assert not error and "structuredContent" not in client.last_result
+
+
 class Counter(GameAdapter):
     name = "counter"
     title = "Counter"
@@ -134,3 +176,11 @@ def test_third_party_adapter_via_environment(monkeypatch):
     assert game.observe().result == "win"
     manager.end(session_id)
     assert manager.sessions == {}
+
+
+def test_plain_game_error_still_works_and_gets_the_generic_code():
+    error = GameError("Only 'inc' is allowed.")
+    assert str(error) == "Only 'inc' is allowed."
+    assert error.to_dict() == {"code": ErrorCode.GAME_ERROR, "message": "Only 'inc' is allowed."}
+    custom = GameError("Out of mana.", "out_of_mana", needed=3)
+    assert custom.to_dict() == {"code": "out_of_mana", "message": "Out of mana.", "details": {"needed": 3}}

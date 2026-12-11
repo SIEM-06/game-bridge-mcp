@@ -83,8 +83,9 @@ def test_admin_commands_blocked_by_default(server):
     game = MinecraftRcon()
     game.start()
     for command in ["stop", "/op Steve", "minecraft:ban Steve", "execute as @a run stop"]:
-        with pytest.raises(GameError, match="blocked"):
+        with pytest.raises(GameError, match="blocked") as blocked:
             game.act(command)
+        assert blocked.value.code == "blocked_action"
     assert server.commands == []
     game.close()
 
@@ -102,5 +103,6 @@ def test_unreachable_server(monkeypatch):
     monkeypatch.setenv("MINECRAFT_RCON_PASSWORD", PASSWORD)
     monkeypatch.setenv("MINECRAFT_RCON_HOST", "127.0.0.1")
     monkeypatch.setenv("MINECRAFT_RCON_PORT", "1")
-    with pytest.raises(GameError, match="Could not reach"):
+    with pytest.raises(GameError, match="Could not reach") as unreachable:
         MinecraftRcon().start()
+    assert unreachable.value.code == "connection_failed"

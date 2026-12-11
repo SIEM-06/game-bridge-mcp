@@ -17,15 +17,34 @@ Methods:
 
 | Method | Must do |
 | --- | --- |
-| `start(**options)` | Begin a new game. Raise `GameError` for bad option values |
+| `start(**options)` | Begin a new game. Raise `GameError(..., ErrorCode.BAD_OPTION)` for bad option values |
 | `observe() -> Observation` | Return the current state. Must not change the game |
 | `legal_actions() -> list[str] \| None` | Actions valid right now. Return `None` if input is free-form text, `[]` if the game is over |
-| `act(action) -> str` | Apply one action and return a sentence describing what happened. Raise `GameError` if it is not allowed |
+| `act(action) -> str` | Apply one action and return a sentence describing what happened. Raise `GameError(..., ErrorCode.ILLEGAL_ACTION)` if it is not allowed, `ErrorCode.GAME_OVER` if the game has ended |
 | `close()` | Optional. Release processes, sockets, files. Must be safe to call twice |
 | `available()` | Optional classmethod returning `(ok, reason)`. Use it when the game needs something that may be missing (a library, a config value) |
 | `action_help()` | Optional. Explains the input format when `legal_actions()` returns `None` |
 
 `Observation` has `text` (what the model reads), `game_over`, `result`, and `data` (a small dict of structured extras shown as `key: value` lines).
+
+## Errors
+
+Raise `GameError(message, code, **details)` for anything the player can act on.
+
+```python
+from game_bridge import ErrorCode, GameError
+
+raise GameError("'x9' is not a free cell. Free cells: 1, 2, 7.", ErrorCode.ILLEGAL_ACTION)
+raise GameError("difficulty must be 1-5.", ErrorCode.BAD_OPTION, accepted=[1, 2, 3, 4, 5])
+raise GameError("Not enough mana for Fireball.", "out_of_mana", needed=3, have=1)  # your own code
+```
+
+- `message` is advice for the model. `code` is for programs. Both reach the client: the text block reads `Error [code]: message`, and `structuredContent.error` holds `{code, message, details}`.
+- The built-in codes are in `ErrorCode`: `illegal_action`, `blocked_action`, `game_over`, `bad_option`, `game_unavailable`, `connection_failed`, plus the ones the session manager raises for you (`unknown_game`, `session_not_found`, `too_many_sessions`). You may use your own strings for game-specific failures.
+- The code is optional. `raise GameError("...")` still works and is reported as `game_error`.
+- `details` must be small and JSON-serialisable.
+- When `act()` raises `illegal_action`, the server adds `details.legal_actions` from your `legal_actions()` automatically. You do not need to list them yourself.
+- Do not use `GameError` for bugs. Let unexpected exceptions propagate; the MCP SDK reports them as a generic tool failure without leaking internals.
 
 ## Guidelines
 

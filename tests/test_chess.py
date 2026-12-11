@@ -21,8 +21,9 @@ def test_accepts_uci_and_rejects_illegal():
     game = Chess()
     game.start(opponent="none")
     assert game.act("g1f3") == "You played Nf3."
-    with pytest.raises(GameError):
+    with pytest.raises(GameError) as illegal:
         game.act("Ke2")
+    assert illegal.value.code == "illegal_action"
     with pytest.raises(GameError):
         game.act("hello")
 
@@ -45,8 +46,9 @@ def test_checkmate_is_reported_as_a_win():
     obs = game.observe()
     assert obs.game_over and obs.result == "black wins (checkmate)"
     assert game.legal_actions() == []
-    with pytest.raises(GameError):
+    with pytest.raises(GameError) as over:
         game.act("a3")
+    assert over.value.code == "game_over"
 
 
 def test_engine_finds_mate_in_one():
@@ -71,5 +73,6 @@ def test_move_numbers_from_fen_and_resign():
 def test_bad_options():
     with pytest.raises(GameError):
         Chess().start(color="green")
-    with pytest.raises(GameError):
+    with pytest.raises(GameError) as bad:
         Chess().start(fen="not a fen")
+    assert bad.value.code == "bad_option"

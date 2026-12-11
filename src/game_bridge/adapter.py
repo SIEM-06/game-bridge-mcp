@@ -7,11 +7,47 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+class ErrorCode:
+    """Machine readable failure kinds. Adapters may also use their own strings."""
+
+    GAME_ERROR = "game_error"
+    """Generic failure. The default, so adapters that raise a plain GameError keep working."""
+    ILLEGAL_ACTION = "illegal_action"
+    """The action is not valid in the current state. Pick another one."""
+    BLOCKED_ACTION = "blocked_action"
+    """The action is understood but forbidden by the server owner's policy. Do not retry it."""
+    GAME_OVER = "game_over"
+    """The game has ended or its program has exited. Start a new session."""
+    BAD_OPTION = "bad_option"
+    """A start option is unknown or has an invalid value."""
+    UNKNOWN_GAME = "unknown_game"
+    GAME_UNAVAILABLE = "game_unavailable"
+    """The game exists but cannot start on this machine (missing library or configuration)."""
+    SESSION_NOT_FOUND = "session_not_found"
+    TOO_MANY_SESSIONS = "too_many_sessions"
+    CONNECTION_FAILED = "connection_failed"
+    """The game's process or server could not be reached, or the connection dropped."""
+
+
 class GameError(Exception):
     """A problem the player can act on: an illegal move, a bad option, a game that is over.
 
-    The message is shown to the model as the tool error, so write it as advice.
+    message: shown to the model, so write it as advice.
+    code: one of ErrorCode (or your own string) so clients can branch without parsing text.
+    details: small JSON-serialisable extras, for example the accepted option names.
     """
+
+    def __init__(self, message: str, code: str = ErrorCode.GAME_ERROR, **details: Any):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.details = details
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"code": self.code, "message": self.message}
+        if self.details:
+            payload["details"] = self.details
+        return payload
 
 
 @dataclass

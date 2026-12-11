@@ -20,10 +20,14 @@ def test_rejects_taken_cell_and_garbage():
     game = TicTacToe()
     game.start()
     game.act("5")
-    with pytest.raises(GameError):
+    with pytest.raises(GameError) as taken:
         game.act("5")
+    assert taken.value.code == "illegal_action"
     with pytest.raises(GameError):
         game.act("banana")
+    with pytest.raises(GameError) as bad:
+        TicTacToe().start(opponent="grandmaster")
+    assert bad.value.code == "bad_option"
 
 
 def test_perfect_opponent_never_loses():

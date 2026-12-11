@@ -7,12 +7,11 @@ from typing import Any
 
 try:  # mcp 2.x
     from mcp.server.mcpserver import MCPServer as _Server
-    from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server
-    from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import CallToolResult
 
-from .adapter import GameAdapter, GameError
+from .adapter import ErrorCode, GameAdapter, GameError
 from .registry import discover
 from .sessions import SessionManager
 
@@ -53,6 +52,30 @@ def _render_actions(adapter: GameAdapter) -> str:
     return f"{len(actions)} legal actions{more}: " + ", ".join(shown)
 
 
+def _error_result(exc: GameError, adapter: GameAdapter | None = None) -> CallToolResult:
+    """Turn a GameError into an MCP tool error the model can read and a client can branch on.
+
+    The text block carries the code and the advice. structuredContent carries the same as
+    {"error": {"code", "message", "details"}} for clients that prefer not to parse text.
+    """
+    error = exc.to_dict()
+    if exc.code == ErrorCode.ILLEGAL_ACTION and adapter is not None:
+        # Hand over the way out together with the failure, so recovery takes one step.
+        try:
+            legal = adapter.legal_actions()
+        except Exception:  # noqa: BLE001 - never let the hint mask the real error
+            legal = None
+        if legal is not None:
+            error.setdefault("details", {})["legal_actions"] = legal[:MAX_LISTED_ACTIONS]
+    return CallToolResult.model_validate(
+        {
+            "content": [{"type": "text", "text": f"Error [{exc.code}]: {exc.message}"}],
+            "structuredContent": {"error": error},
+            "isError": True,
+        }
+    )
+
+
 def build_server(manager: SessionManager | None = None, load_errors: dict[str, str] | None = None) -> Any:
     if manager is None:
         adapters, load_errors = discover()
@@ -61,7 +84,7 @@ def build_server(manager: SessionManager | None = None, load_errors: dict[str, s
 
     server = _Server("game-bridge", instructions=INSTRUCTIONS)
 
-    @server.tool()
+    @server.tool(structured_output=False)
     def list_games() -> str:
         """List the games this server can connect to, with their start options."""
         blocks = []
@@ -79,8 +102,8 @@ def build_server(manager: SessionManager | None = None, load_errors: dict[str, s
             blocks.append(f"(adapter {spec} failed to load: {error})")
         return "\n\n".join(blocks) or "No games are installed."
 
-    @server.tool()
-    def start_game(game: str, options: dict[str, Any] | None = None) -> str:
+    @server.tool(structured_output=False)
+    def start_game(game: str, options: dict[str, Any] | None = None) -> str | CallToolResult:
         """Start a new game and return its session id and first state.
 
         game: a name from list_games. options: that game's start options, if any.
@@ -89,35 +112,38 @@ def build_server(manager: SessionManager | None = None, load_errors: dict[str, s
             session_id, adapter = manager.start(game, options)
             return _render(session_id, adapter, "Game started.") + "\n\n" + _render_actions(adapter)
         except GameError as exc:
-            raise ToolError(str(exc)) from None
+            return _error_result(exc)
 
-    @server.tool()
-    def get_state(session_id: str) -> str:
+    @server.tool(structured_output=False)
+    def get_state(session_id: str) -> str | CallToolResult:
         """Show the current state of a running game without changing it."""
         try:
             return _render(session_id, manager.get(session_id))
         except GameError as exc:
-            raise ToolError(str(exc)) from None
+            return _error_result(exc)
 
-    @server.tool()
-    def list_actions(session_id: str) -> str:
+    @server.tool(structured_output=False)
+    def list_actions(session_id: str) -> str | CallToolResult:
         """List the actions that are legal right now, or explain the free-form input format."""
         try:
             return _render_actions(manager.get(session_id))
         except GameError as exc:
-            raise ToolError(str(exc)) from None
+            return _error_result(exc)
 
-    @server.tool()
-    def send_action(session_id: str, action: str) -> str:
+    @server.tool(structured_output=False)
+    def send_action(session_id: str, action: str) -> str | CallToolResult:
         """Play one action (a move, a command, a key press) and return the new state."""
         try:
             adapter = manager.get(session_id)
+        except GameError as exc:
+            return _error_result(exc)
+        try:
             outcome = adapter.act(action)
             return _render(session_id, adapter, outcome)
         except GameError as exc:
-            raise ToolError(str(exc)) from None
+            return _error_result(exc, adapter)
 
-    @server.tool()
+    @server.tool(structured_output=False)
     def list_sessions() -> str:
         """List the games that are currently open."""
         if not manager.sessions:
@@ -129,14 +155,14 @@ def build_server(manager: SessionManager | None = None, load_errors: dict[str, s
             rows.append(f"{session_id}: {adapter.name}, {status}")
         return "\n".join(rows)
 
-    @server.tool()
-    def end_game(session_id: str) -> str:
+    @server.tool(structured_output=False)
+    def end_game(session_id: str) -> str | CallToolResult:
         """Close a game and release its process or connection."""
         try:
             adapter = manager.end(session_id)
             return f"Closed {adapter.name} session {session_id}."
         except GameError as exc:
-            raise ToolError(str(exc)) from None
+            return _error_result(exc)
 
     atexit.register(manager.close_all)
     return server

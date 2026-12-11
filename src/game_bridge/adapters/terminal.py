@@ -18,7 +18,7 @@ import subprocess
 import time
 from typing import Any
 
-from ..adapter import GameAdapter, GameError, Observation
+from ..adapter import ErrorCode, GameAdapter, GameError, Observation
 
 try:
     import fcntl
@@ -53,15 +53,17 @@ def configured_games() -> dict[str, dict[str, Any]]:
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise GameError(f"{ENV_GAMES} is not valid JSON: {exc}") from None
+        raise GameError(f"{ENV_GAMES} is not valid JSON: {exc}", ErrorCode.GAME_UNAVAILABLE) from None
     if not isinstance(parsed, dict):
-        raise GameError(f"{ENV_GAMES} must be a JSON object mapping game names to commands.")
+        raise GameError(
+            f"{ENV_GAMES} must be a JSON object mapping game names to commands.", ErrorCode.GAME_UNAVAILABLE
+        )
     games = {}
     for name, entry in parsed.items():
         if isinstance(entry, str):
             entry = {"command": entry}
         if not isinstance(entry, dict) or not entry.get("command"):
-            raise GameError(f"{ENV_GAMES}: entry {name!r} needs a command.")
+            raise GameError(f"{ENV_GAMES}: entry {name!r} needs a command.", ErrorCode.GAME_UNAVAILABLE)
         games[name] = entry
     return games
 
@@ -104,12 +106,17 @@ class Terminal(GameAdapter):
         if program is None and len(games) == 1:
             program = next(iter(games))
         if program not in games:
-            raise GameError(f"Choose a program with the 'program' option. Configured: {', '.join(sorted(games))}.")
+            raise GameError(
+                f"Choose a program with the 'program' option. Configured: {', '.join(sorted(games))}.",
+                ErrorCode.BAD_OPTION, configured_programs=sorted(games),
+            )  # fmt: skip
         entry = games[program]
         self.program = program
         self.mode = entry.get("mode", "auto")
         if self.mode not in ("auto", "screen", "lines"):
-            raise GameError(f"{ENV_GAMES}: mode for {program!r} must be auto, screen or lines.")
+            raise GameError(
+                f"{ENV_GAMES}: mode for {program!r} must be auto, screen or lines.", ErrorCode.GAME_UNAVAILABLE
+            )
 
         self.screen = pyte.Screen(COLS, ROWS)
         self.stream = pyte.ByteStream(self.screen)
@@ -129,7 +136,7 @@ class Terminal(GameAdapter):
         except OSError as exc:
             os.close(master)
             os.close(slave)
-            raise GameError(f"Could not launch {program!r}: {exc}") from None
+            raise GameError(f"Could not launch {program!r}: {exc}", ErrorCode.CONNECTION_FAILED) from None
         os.close(slave)
         self.master = master
         self._pump()
@@ -191,7 +198,7 @@ class Terminal(GameAdapter):
 
     def act(self, action: str) -> str:
         if not self._alive():
-            raise GameError("The program has exited. Start a new session with start_game.")
+            raise GameError("The program has exited. Start a new session with start_game.", ErrorCode.GAME_OVER)
         if action.startswith("key:"):
             name = action[4:].strip().lower()
             if name.startswith("ctrl+") and len(name) == 6 and name[5].isalpha():
@@ -199,7 +206,10 @@ class Terminal(GameAdapter):
             elif name in KEYS:
                 payload = KEYS[name]
             else:
-                raise GameError(f"Unknown key {name!r}. Known keys: {', '.join(sorted(KEYS))}, ctrl+<letter>.")
+                raise GameError(
+                    f"Unknown key {name!r}. Known keys: {', '.join(sorted(KEYS))}, ctrl+<letter>.",
+                    ErrorCode.ILLEGAL_ACTION, known_keys=sorted(KEYS),
+                )  # fmt: skip
             what = f"Pressed {name}."
         elif action.startswith("keys:"):
             payload = action[5:]

@@ -12,7 +12,7 @@ import socket
 import struct
 from typing import Any
 
-from ..adapter import GameAdapter, GameError, Observation
+from ..adapter import ErrorCode, GameAdapter, GameError, Observation
 
 TYPE_RESPONSE, TYPE_COMMAND, TYPE_LOGIN = 0, 2, 3
 MAX_PAYLOAD = 1446  # limit for client -> server packets in the Minecraft implementation
@@ -90,28 +90,29 @@ class MinecraftRcon(GameAdapter):
         try:
             port = int(os.environ.get("MINECRAFT_RCON_PORT", "25575"))
         except ValueError:
-            raise GameError("MINECRAFT_RCON_PORT must be a number.") from None
+            raise GameError("MINECRAFT_RCON_PORT must be a number.", ErrorCode.GAME_UNAVAILABLE) from None
         self.allow_admin = os.environ.get(ENV_ALLOW_ADMIN, "") == "1"
         self.history: list[tuple[str, str]] = []
         self.address = f"{host}:{port}"
         try:
             self.client = RconClient(host, port, os.environ["MINECRAFT_RCON_PASSWORD"])
         except PermissionError as exc:
-            raise GameError(f"Could not log in to {self.address}: {exc}.") from None
+            raise GameError(f"Could not log in to {self.address}: {exc}.", ErrorCode.CONNECTION_FAILED) from None
         except OSError as exc:
             raise GameError(
                 f"Could not reach a Minecraft RCON server at {self.address}: {exc}. "
-                "Check that the server is running with enable-rcon=true."
+                "Check that the server is running with enable-rcon=true.",
+                ErrorCode.CONNECTION_FAILED,
             ) from None
 
     def _run(self, command: str) -> str:
         if self.client is None:
-            raise GameError("The connection is closed. Start a new session with start_game.")
+            raise GameError("The connection is closed. Start a new session with start_game.", ErrorCode.GAME_OVER)
         try:
             return self.client.command(command)
         except OSError as exc:
             self.close()
-            raise GameError(f"Lost the connection to {self.address}: {exc}.") from None
+            raise GameError(f"Lost the connection to {self.address}: {exc}.", ErrorCode.CONNECTION_FAILED) from None
 
     def observe(self) -> Observation:
         if self.client is None:
@@ -141,9 +142,9 @@ class MinecraftRcon(GameAdapter):
     def act(self, action: str) -> str:
         command = action.strip().lstrip("/").strip()
         if not command:
-            raise GameError("Empty command.")
+            raise GameError("Empty command.", ErrorCode.ILLEGAL_ACTION)
         if len(command.encode("utf-8")) > MAX_PAYLOAD:
-            raise GameError(f"Command too long for RCON (limit {MAX_PAYLOAD} bytes).")
+            raise GameError(f"Command too long for RCON (limit {MAX_PAYLOAD} bytes).", ErrorCode.ILLEGAL_ACTION)
         # 'execute ... run <command>' can wrap any command, so check every command position.
         tokens = [t.lower().removeprefix("minecraft:") for t in command.split()]
         verbs = [tokens[0]] + [tokens[i + 1] for i, t in enumerate(tokens[:-1]) if t == "run"]
@@ -151,8 +152,9 @@ class MinecraftRcon(GameAdapter):
         if verb and not self.allow_admin:
             raise GameError(
                 f"'{verb}' is a server-control command and is blocked. "
-                f"The server owner can allow it by setting {ENV_ALLOW_ADMIN}=1."
-            )
+                f"The server owner can allow it by setting {ENV_ALLOW_ADMIN}=1.",
+                ErrorCode.BLOCKED_ACTION, command=verb,
+            )  # fmt: skip
         reply = self._run(command)
         self.history.append((command, reply))
         self.history = self.history[-20:]

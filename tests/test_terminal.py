@@ -51,8 +51,9 @@ def test_plays_number_guess_to_the_end(guess_game):
         pytest.fail("binary search did not finish")
     obs = guess_game.observe()
     assert obs.game_over and "code 0" in obs.result
-    with pytest.raises(GameError):
+    with pytest.raises(GameError) as exited:
         guess_game.act("1")
+    assert exited.value.code == "game_over"
 
 
 def test_keys_and_full_screen_mode(monkeypatch):
@@ -69,7 +70,8 @@ def test_keys_and_full_screen_mode(monkeypatch):
         assert lines[2] == "    press a key"
         game.act("keys:x")
         assert "got 'x'" in game.observe().text.split("\n")[4]
-        with pytest.raises(GameError):
+        with pytest.raises(GameError) as unknown:
             game.act("key:nope")
+        assert unknown.value.code == "illegal_action" and "enter" in unknown.value.details["known_keys"]
     finally:
         game.close()

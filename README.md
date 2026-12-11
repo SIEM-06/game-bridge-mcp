@@ -71,7 +71,7 @@ Then ask Claude: *"What games can you play? Start a chess game and play as black
 git clone https://github.com/SIEM-06/game-bridge-mcp
 cd game-bridge-mcp
 pip install -e ".[dev]"
-pytest              # 25 tests
+pytest              # 29 tests
 game-bridge-mcp     # starts the server on stdio
 ```
 
@@ -89,7 +89,36 @@ The server exposes the same seven tools no matter which game is being played.
 | `list_sessions` | Games currently open |
 | `end_game` | Closes a session and releases its process or connection |
 
-Mistakes come back as tool errors written as advice (`'Ke2' is not a legal move here. Use list_actions to see the legal moves.`), so the model can correct itself instead of stalling.
+### Errors a model can recover from
+
+A failed call comes back as an MCP tool error (`isError: true`) in two forms at once: a text block written as advice for the model, and a `structuredContent.error` object with a stable `code` for clients and agent loops that want to branch without parsing text. For an illegal move, the legal ones are included, so recovery takes one step:
+
+```json
+{
+  "isError": true,
+  "content": [{"type": "text", "text": "Error [illegal_action]: 'Ke2' is not a legal move here. Use list_actions to see the legal moves."}],
+  "structuredContent": {
+    "error": {
+      "code": "illegal_action",
+      "message": "'Ke2' is not a legal move here. Use list_actions to see the legal moves.",
+      "details": {"legal_actions": ["Na3", "Nc3", "Nf3", "..."]}
+    }
+  }
+}
+```
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `illegal_action` | The action is not valid in the current state | Pick from `details.legal_actions` |
+| `blocked_action` | Valid, but forbidden by the server owner's policy | Do not retry; tell the user |
+| `game_over` | The game has ended or its program exited | Start a new session |
+| `bad_option` | A start option is unknown or has a bad value | Fix it using `details.accepted_options` |
+| `unknown_game` | No game with that name | Choose from `details.available_games` |
+| `game_unavailable` | The game cannot start on this machine | Tell the user what is missing |
+| `session_not_found` | No open session with that id | Use an id from `details.open_sessions` |
+| `too_many_sessions` | The session limit is reached | End one of `details.open_sessions` |
+| `connection_failed` | The game's process or server could not be reached | Tell the user; retry later |
+| `game_error` | Anything else an adapter reports | Read the message |
 
 ## Configuring the games
 
@@ -138,7 +167,7 @@ RCON is a command console. It does not let Claude see the world or walk around a
 An adapter is one class. This is a complete, working game:
 
 ```python
-from game_bridge import GameAdapter, GameError, Observation
+from game_bridge import ErrorCode, GameAdapter, GameError, Observation
 
 class Counter(GameAdapter):
     name = "counter"
@@ -157,7 +186,7 @@ class Counter(GameAdapter):
 
     def act(self, action):
         if action != "inc":
-            raise GameError("Only 'inc' is allowed.")
+            raise GameError("Only 'inc' is allowed.", ErrorCode.ILLEGAL_ACTION)
         self.n += 1
         return "Incremented."
 ```
@@ -181,11 +210,11 @@ Design choices worth knowing about:
 - **The model never chooses what runs on your machine.** Programs, hosts and passwords come from the environment set by the person running the server. The model picks from names.
 - **A broken plugin cannot take the server down.** Adapters that fail to import are reported by `list_games` and skipped.
 - **Text first.** Every state is rendered as plain text a model can read directly, with a few structured fields (FEN, side to move) alongside.
-- **Works with both major versions of the MCP Python SDK** (1.x and 2.x). The test suite drives the real server over stdio with raw JSON-RPC, so it does not depend on either client API.
+- **Works with both major versions of the MCP Python SDK** (1.22+ and 2.x). The test suite drives the real server over stdio with raw JSON-RPC, so it does not depend on either client API.
 
 ## Testing status
 
-`pytest` runs 25 tests: game rules, the terminal bridge against a real child process, the RCON client, and end-to-end MCP sessions against the server subprocess.
+`pytest` runs 29 tests: game rules, the terminal bridge against a real child process, the RCON client, and end-to-end MCP sessions against the server subprocess.
 
 The terminal bridge was also tried by hand with NetHack 3.6.7 (character creation, map rendering, moving, saving).
 

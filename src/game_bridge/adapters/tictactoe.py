@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from ..adapter import GameAdapter, GameError, Observation
+from ..adapter import ErrorCode, GameAdapter, GameError, Observation
 
 LINES = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
 
@@ -56,7 +56,7 @@ class TicTacToe(GameAdapter):
 
     def start(self, opponent: str = "perfect", seed: int | None = None, **_: Any) -> None:
         if opponent not in ("perfect", "random"):
-            raise GameError("opponent must be 'perfect' or 'random'.")
+            raise GameError("opponent must be 'perfect' or 'random'.", ErrorCode.BAD_OPTION)
         self.opponent = opponent
         self.rng = random.Random(seed)
         self.cells = [" "] * 9
@@ -81,10 +81,10 @@ class TicTacToe(GameAdapter):
     def act(self, action: str) -> str:
         legal = self.legal_actions()
         if not legal:
-            raise GameError("The game is over. Start a new one with start_game.")
+            raise GameError("The game is over. Start a new one with start_game.", ErrorCode.GAME_OVER)
         action = action.strip()
         if action not in legal:
-            raise GameError(f"{action!r} is not a free cell. Free cells: {', '.join(legal)}.")
+            raise GameError(f"{action!r} is not a free cell. Free cells: {', '.join(legal)}.", ErrorCode.ILLEGAL_ACTION)
         self.cells[int(action) - 1] = "X"
         if self._result():
             return f"You played {action}."
