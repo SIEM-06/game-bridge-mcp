@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "games": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "game-bridge-mcp[chess] @ git+https://github.com/SIEM-06/game-bridge-mcp",
+        "game-bridge-mcp"
+      ],
+      "env": {
+        "GAME_BRIDGE_TERMINAL_GAMES": "{\"guess\": \"python3 /absolute/path/to/examples/number_guess.py\"}"
+      }
+    }
+  }
+}

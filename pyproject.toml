@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "game-bridge-mcp"
+version = "0.1.0"
+description = "MCP server that connects Claude (or any MCP client) to games through small, pluggable adapters."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "SIEM-06" }]
+keywords = ["mcp", "model-context-protocol", "claude", "games", "chess", "minecraft", "agents"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Games/Entertainment",
+]
+dependencies = [
+  "mcp>=1.2",
+  "pyte>=0.8",
+]
+
+[project.optional-dependencies]
+# python-chess is GPL-3.0 licensed, so it is an opt-in extra rather than a hard dependency.
+chess = ["chess>=1.10"]
+dev = ["pytest>=8", "chess>=1.10"]
+
+[project.scripts]
+game-bridge-mcp = "game_bridge.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/game_bridge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
