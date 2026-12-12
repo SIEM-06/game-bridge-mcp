@@ -1,5 +1,7 @@
 # game-bridge-mcp
 
+<!-- mcp-name: io.github.SIEM-06/game-bridge-mcp -->
+
 **Connect Claude to games.** An [MCP](https://modelcontextprotocol.io) server that gives Claude, or any MCP client, one small set of tools for playing games, and a one-file adapter interface for plugging in new ones.
 
 [![tests](https://github.com/SIEM-06/game-bridge-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/SIEM-06/game-bridge-mcp/actions/workflows/ci.yml)
